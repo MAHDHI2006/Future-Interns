@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>XSS Detection Tool</title>
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .result-card {
+            transition: all 0.3s ease;
+            opacity: 0;
+            transform: translateY(10px);
+            height: 0;
+            overflow: hidden;
+        }
+        .result-card.show {
+            opacity: 1;
+            transform: translateY(0);
+            height: auto;
+            margin-top: 1.5rem;
+        }
+        .loading {
+            display: none;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div class="container mx-auto px-4 py-12">
+        <div class="max-w-3xl mx-auto bg-white rounded-lg shadow-lg overflow-hidden">
+            <!-- Header -->
+            <div class="bg-blue-600 text-white p-6">
+                <h1 class="text-3xl font-bold">XSS Detection Tool</h1>
+                <p class="mt-2">Check if a text contains potential XSS (Cross-Site Scripting) attacks</p>
+                {% if not model_loaded %}
+                <div class="mt-4 p-3 bg-red-100 text-red-700 rounded">
+                    Warning: Model not loaded. Please make sure the model files exist in the models/ directory.
+                </div>
+                {% endif %}
+            </div>
+
+            <!-- Input Section -->
+            <div class="p-6">
+                <div class="mb-4">
+                    <label for="inputText" class="block text-gray-700 text-sm font-bold mb-2">
+                        Enter text to analyze:
+                    </label>
+                    <textarea 
+                        id="inputText" 
+                        class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline h-32"
+                        placeholder="Enter text to check for XSS..."></textarea>
+                </div>
+                <div class="flex justify-end">
+                    <button 
+                        id="analyzeBtn" 
+                        class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded focus:outline-none focus:shadow-outline"
+                        {% if not model_loaded %}disabled{% endif %}>
+                        Analyze
+                    </button>
+                </div>
+
+                <!-- Loading Indicator -->
+                <div id="loading" class="mt-4 text-center loading">
+                    <div class="inline-block animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-blue-500"></div>
+                    <p class="mt-2 text-gray-600">Analyzing text...</p>
+                </div>
+
+                <!-- Results Section -->
+                <div id="resultCard" class="result-card">
+                    <div class="mt-6 p-4 border rounded-lg">
+                        <h3 class="text-lg font-semibold mb-2">Analysis Results</h3>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <p class="text-sm text-gray-600">Status:</p>
+                                <p id="status" class="font-medium"></p>
+                            </div>
+                            <div>
+                                <p class="text-sm text-gray-600">Confidence:</p>
+                                <p id="confidence" class="font-medium"></p>
+                            </div>
+                        </div>
+                        <div class="mt-4">
+                            <p class="text-sm text-gray-600">Processed Text:</p>
+                            <p id="processedText" class="mt-1 p-2 bg-gray-50 rounded text-sm font-mono"></p>
+                        </div>
+                        <div class="mt-4">
+                            <canvas id="confidenceChart" width="100%" height="100"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Information Section -->
+        <div class="mt-8 max-w-3xl mx-auto bg-white rounded-lg shadow-lg overflow-hidden">
+            <div class="p-6">
+                <h2 class="text-xl font-bold mb-4">About XSS Detection</h2>
+                <p class="mb-4">
+                    This tool uses machine learning to detect potential Cross-Site Scripting (XSS) attacks in text input.
+                    XSS attacks occur when an attacker injects malicious scripts into web pages viewed by other users.
+                </p>
+                <h3 class="font-semibold mb-2">Examples of XSS Payloads:</h3>
+                <ul class="list-disc pl-5 space-y-2 text-sm">
+                    <li><code class="bg-gray-100 px-1 rounded">&lt;script&gt;alert('XSS')&lt;/script&gt;</code></li>
+                    <li><code class="bg-gray-100 px-1 rounded">&lt;img src="x" onerror="alert('XSS')"&gt;</code></li>
+                    <li><code class="bg-gray-100 px-1 rounded">javascript:alert('XSS')</code></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.getElementById('analyzeBtn').addEventListener('click', analyzeText);
+        document.getElementById('inputText').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                analyzeText();
+            }
+        });
+
+        let chart = null;
+
+        async function analyzeText() {
+            const inputText = document.getElementById('inputText').value.trim();
+            if (!inputText) {
+                alert('Please enter some text to analyze');
+                return;
+            }
+
+            // Show loading
+            document.getElementById('loading').style.display = 'block';
+            
+            try {
+                const response = await fetch('/predict', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ text: inputText })
+                });
+
+                const data = await response.json();
+                
+                if (data.error) {
+                    throw new Error(data.error);
+                }
+
+                // Update UI with results
+                updateResults(data);
+                
+            } catch (error) {
+                console.error('Error:', error);
+                alert('An error occurred while analyzing the text. Please try again.');
+            } finally {
+                // Hide loading
+                document.getElementById('loading').style.display = 'none';
+            }
+        }
+
+        function updateResults(data) {
+            // Show result card with animation
+            const resultCard = document.getElementById('resultCard');
+            resultCard.classList.add('show');
+
+            // Update status
+            const statusElement = document.getElementById('status');
+            if (data.is_xss) {
+                statusElement.textContent = 'Potential XSS Detected !!';
+                statusElement.className = 'font-bold text-red-600';
+            } else {
+                statusElement.textContent = 'No XSS Detected !!';
+                statusElement.className = 'font-bold text-green-600';
+            }
+
+            // Update confidence
+            const confidencePercent = (data.probability * 100).toFixed(2);
+            document.getElementById('confidence').textContent = `${confidencePercent}%`;
+            
+            // Update processed text
+            document.getElementById('processedText').textContent = data.text || 'N/A';
+
+            // Update chart
+            updateChart(data.probability);
+        }
+
+        function updateChart(probability) {
+            const ctx = document.getElementById('confidenceChart').getContext('2d');
+            
+            // Destroy previous chart if it exists
+            if (chart) {
+                chart.destroy();
+            }
+
+            chart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['Not XSS', 'Potential XSS'],
+                    datasets: [{
+                        label: 'Confidence',
+                        data: [1 - probability, probability],
+                        backgroundColor: [
+                            'rgba(75, 192, 192, 0.6)',
+                            'rgba(255, 99, 132, 0.6)'
+                        ],
+                        borderColor: [
+                            'rgba(75, 192, 192, 1)',
+                            'rgba(255, 99, 132, 1)'
+                        ],
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            max: 1,
+                            ticks: {
+                                callback: function(value) {
+                                    return (value * 100) + '%';
+                                }
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    return `${context.label}: ${(context.raw * 100).toFixed(1)}%`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    </script>
+</body>
+</html>

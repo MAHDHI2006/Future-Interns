@@ -1,0 +1,9 @@
+text,label
+"Hello, how are you?",0
+This is a normal search query,0
+Please login to continue,0
+Click here to download,0
+<script>alert('XSS')</script>,1
+<img src='x' onerror='alert(1)'>,1
+javascript:alert('XSS'),1
+<svg/onload=alert('XSS')>,1
